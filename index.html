@@ -414,10 +414,39 @@
   </div>
 
   <script>
-    const POLL_MS = 10000; // Fetch gold.json every 10s
+    const POLL_MS = 10000;
+    const OUNCE_TO_GRAM = 31.1034768;
+    const USD_TO_OMR = 0.3845;
+    const OMAN_TZ = "Asia/Muscat";
+
     let nextSyncIn = Math.floor(POLL_MS / 1000);
     let currentPrice21 = 0;
     let latestHistory = [];
+    let yesterdayPrice21 = null;
+
+    function usdOzTo21kOmrGram(usdPerOz) {
+      return Number((((usdPerOz / OUNCE_TO_GRAM) * (21 / 24)) * USD_TO_OMR).toFixed(3));
+    }
+
+    function formatOmanClock(date = new Date()) {
+      return new Intl.DateTimeFormat("en-GB", {
+        timeZone: OMAN_TZ,
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false
+      }).format(date);
+    }
+
+    function formatOmanFull(date = new Date()) {
+      const ymd = new Intl.DateTimeFormat("en-CA", {
+        timeZone: OMAN_TZ,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+      }).format(date);
+      return `${ymd} ${formatOmanClock(date)} GST`;
+    }
 
     function formatChange(data) {
       const el = document.getElementById("change");
@@ -432,15 +461,12 @@
         if (diff < 0) el.classList.add("delta-down");
         return;
       }
-
       el.textContent = data.change_text || "—";
     }
 
     function updateCalc() {
-      const gramsInput = document.getElementById("grams");
-      const g = Math.max(0, parseFloat(gramsInput.value) || 0);
-      const total = g * currentPrice21;
-      document.getElementById("calcOut").textContent = `${total.toFixed(3)} OMR`;
+      const g = Math.max(0, parseFloat(document.getElementById("grams").value) || 0);
+      document.getElementById("calcOut").textContent = `${(g * currentPrice21).toFixed(3)} OMR`;
 
       const base24 = currentPrice21 > 0 ? currentPrice21 / (21 / 24) : 0;
       document.getElementById("k24").textContent = base24 ? base24.toFixed(3) : "—";
@@ -462,11 +488,7 @@
       ctx.clearRect(0, 0, rect.width, rect.height);
 
       const points = Array.isArray(history) ? history.filter(p => typeof p.price === "number") : [];
-      if (points.length === 0) {
-        document.getElementById("minVal").textContent = "Min: —";
-        document.getElementById("maxVal").textContent = "Max: —";
-        return;
-      }
+      if (!points.length) return;
 
       const vals = points.map(p => p.price);
       const min = Math.min(...vals);
@@ -488,13 +510,11 @@
         ctx.stroke();
       }
 
-      const coords = points.map((p, i) => {
-        const x = points.length === 1 ? padL + w / 2 : padL + (i / (points.length - 1)) * w;
-        const y = max === min
-          ? padT + h / 2
-          : padT + (1 - (p.price - min) / (max - min)) * h;
-        return { x, y, time: p.time || "" };
-      });
+      const coords = points.map((p, i) => ({
+        x: points.length === 1 ? padL + w / 2 : padL + (i / (points.length - 1)) * w,
+        y: max === min ? padT + h / 2 : padT + (1 - (p.price - min) / (max - min)) * h,
+        time: p.time || ""
+      }));
 
       const grad = ctx.createLinearGradient(0, padT, 0, padT + h);
       grad.addColorStop(0, "rgba(212, 175, 55, 0.28)");
@@ -531,12 +551,74 @@
       });
     }
 
+    async function ensureFallbackMeta() {
+      if (yesterdayPrice21 !== null && latestHistory.length > 0) return;
+      try {
+        const res = await fetch("./gold.json?t=" + Date.now(), { cache: "no-store" });
+        if (!res.ok) return;
+        const d = await res.json();
+        if (d.yesterday_21k_omr !== undefined && d.yesterday_21k_omr !== null) {
+          yesterdayPrice21 = Number(d.yesterday_21k_omr);
+        }
+        if (!latestHistory.length && Array.isArray(d.history)) {
+          latestHistory = d.history.slice(-48);
+        }
+      } catch (_) {}
+    }
+
+    async function fetchDirectBiquote() {
+      await ensureFallbackMeta();
+      const res = await fetch("https://biquote.io/api/XAUUSD?t=" + Date.now(), { cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = await res.json();
+      const usd = Number(json.mid);
+      if (!(usd >= 500 && usd <= 20000)) throw new Error("Invalid price");
+
+      const price21 = usdOzTo21kOmrGram(usd);
+      const now = new Date();
+      const timeStr = formatOmanClock(now).slice(0, 5);
+      const lastPoint = latestHistory[latestHistory.length - 1];
+      const nextHistory = (!lastPoint || lastPoint.price !== price21 || lastPoint.time !== timeStr)
+        ? [...latestHistory, { time: timeStr, price: price21 }].slice(-48)
+        : latestHistory;
+
+      let diff = null;
+      let pct = null;
+      let changeText = "—";
+      if (yesterdayPrice21 && yesterdayPrice21 > 0) {
+        diff = Number((price21 - yesterdayPrice21).toFixed(3));
+        pct = Number(((diff / yesterdayPrice21) * 100).toFixed(2));
+        const sign = diff > 0 ? "+" : "";
+        changeText = `${sign}${diff.toFixed(3)} OMR/g (${sign}${pct.toFixed(2)}%)`;
+      }
+
+      return {
+        price_21k_omr: price21,
+        usd_per_oz: usd,
+        yesterday_21k_omr: yesterdayPrice21,
+        diff_omr: diff,
+        pct_change: pct,
+        change_text: changeText,
+        source: "biquote.io (Direct 10s)",
+        updated_oman: formatOmanFull(now),
+        history: nextHistory
+      };
+    }
+
     async function loadGold() {
       const btn = document.getElementById("refreshBtn");
       btn.textContent = "جاري التحديث...";
       try {
-        const res = await fetch("./gold.json?t=" + Date.now(), { cache: "no-store" });
-        const d = await res.json();
+        let d;
+        try {
+          d = await fetchDirectBiquote();
+        } catch (_) {
+          const res = await fetch("./gold.json?t=" + Date.now(), { cache: "no-store" });
+          d = await res.json();
+          if (d.yesterday_21k_omr !== undefined && d.yesterday_21k_omr !== null) {
+            yesterdayPrice21 = Number(d.yesterday_21k_omr);
+          }
+        }
 
         currentPrice21 = Number(d.price_21k_omr) || 0;
         latestHistory = Array.isArray(d.history) ? d.history : [];
@@ -544,7 +626,7 @@
         document.getElementById("price").textContent = `${currentPrice21.toFixed(3)} OMR`;
         document.getElementById("usd").textContent = `$${Number(d.usd_per_oz).toFixed(2)}`;
         document.getElementById("yest").innerHTML =
-          `إغلاق أمس: <span class="ltr">${d.yesterday_21k_omr ?? "—"} OMR/g</span>`;
+          `إغلاق أمس: <span class="ltr">${yesterdayPrice21 ?? "—"} OMR/g</span>`;
         document.getElementById("source").textContent = `المصدر: ${d.source || "—"}`;
         document.getElementById("updated").textContent = d.updated_oman || "—";
 
@@ -552,7 +634,7 @@
         updateCalc();
         drawChart(latestHistory);
       } catch (e) {
-        document.getElementById("updated").textContent = "تعذر تحميل gold.json";
+        document.getElementById("updated").textContent = "تعذر التحديث المباشر";
       } finally {
         nextSyncIn = Math.floor(POLL_MS / 1000);
         btn.textContent = `تحديث الآن (${nextSyncIn}s)`;
