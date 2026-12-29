@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aurex 21K — متابعة الذهب (عُمان)</title>
+  <style>
+    :root {
+      --bg: #0c0d10;
+      --card: #15171e;
+      --border: #2a2e3b;
+      --gold: #d4af37;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Tahoma, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+    }
+    .wrap { max-width: 820px; margin: 0 auto; }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 14px;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .badge {
+      width: 40px; height: 40px; border-radius: 50%;
+      background: rgba(212,175,55,0.14); border: 1px solid var(--gold);
+      display: grid; place-items: center; color: var(--gold); font-weight: 700;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+    }
+    .label { color: var(--muted); font-size: 13px; margin-bottom: 6px; }
+    .value { font-size: 26px; font-weight: 700; color: var(--gold); }
+    .sub { color: var(--muted); font-size: 12px; margin-top: 6px; }
+    .calc input {
+      width: 100%; padding: 10px 12px; border-radius: 10px;
+      border: 1px solid var(--border); background: #0e1015; color: var(--text);
+      font-size: 16px; margin-top: 8px;
+    }
+    .calc-out { margin-top: 10px; font-size: 18px; font-weight: 700; }
+    canvas { width: 100%; height: 220px; display: block; }
+    .note { color: var(--muted); font-size: 12px; margin-top: 16px; text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="header">
+      <div class="brand">
+        <div class="badge">21K</div>
+        <div>
+          <h1 style="margin:0;font-size:20px;">Aurex 21K</h1>
+          <div style="color:var(--muted);font-size:12px;">مؤشر الذهب عيار 21 بالريال العماني</div>
+        </div>
+      </div>
+      <div id="updated" style="color:var(--muted);font-size:12px;">جاري التحميل...</div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="label">سعر الجرام (عيار 21)</div>
+        <div class="value" id="price">—</div>
+        <div class="sub" id="source">—</div>
+      </div>
+      <div class="card">
+        <div class="label">الأونصة العالمية</div>
+        <div class="value" id="usd" style="color:var(--text);">—</div>
+        <div class="sub">USD / oz</div>
+      </div>
+      <div class="card">
+        <div class="label">التغير عن أمس</div>
+        <div class="value" id="change" style="font-size:20px;color:var(--text);">—</div>
+        <div class="sub" id="yest">إغلاق أمس: —</div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:18px;">
+      <div class="label">مسار آخر القراءات</div>
+      <canvas id="chart" width="760" height="220"></canvas>
+    </div>
+
+    <div class="card calc">
+      <div class="label">حاسبة عيار 21 (بالغرام)</div>
+      <input id="grams" type="number" min="0" step="0.5" value="10" />
+      <div class="calc-out" id="calcOut">—</div>
+    </div>
+
+    <div class="note">سعر استرشادي مبني على تحويل الأونصة والربط السعري؛ لا يشمل المصنعية أو الضرائب.</div>
+  </div>
+
+  <script>
+    let currentPrice = 0;
+
+    function updateCalc() {
+      const g = parseFloat(document.getElementById("grams").value) || 0;
+      const total = (g * currentPrice).toFixed(3);
+      document.getElementById("calcOut").textContent = `الإجمالي: ${total} ر.ع`;
+    }
+
+    function drawChart(history) {
+      const canvas = document.getElementById("chart");
+      const ctx = canvas.getContext("2d");
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (!history || history.length < 2) return;
+
+      const vals = history.map(h => h.price);
+      const min = Math.min(...vals);
+      const max = Math.max(...vals);
+      const pad = 24;
+      const w = canvas.width - pad * 2;
+      const h = canvas.height - pad * 2;
+
+      ctx.strokeStyle = "#d4af37";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      vals.forEach((v, i) => {
+        const x = pad + (i / (vals.length - 1)) * w;
+        const y = pad + (max === min ? h / 2 : (1 - (v - min) / (max - min)) * h);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+
+    async function loadGold() {
+      try {
+        const res = await fetch("./gold.json?t=" + Date.now());
+        const d = await res.json();
+        currentPrice = Number(d.price_21k_omr) || 0;
+        document.getElementById("price").textContent = `${currentPrice.toFixed(3)} OMR`;
+        document.getElementById("usd").textContent = `$${Number(d.usd_per_oz).toFixed(2)}`;
+        document.getElementById("change").textContent = d.change_text || "—";
+        document.getElementById("yest").textContent = `إغلاق أمس: ${d.yesterday_21k_omr ?? "—"} OMR/g`;
+        document.getElementById("source").textContent = `المصدر: ${d.source || "—"}`;
+        document.getElementById("updated").textContent = `آخر تحديث: ${d.updated_oman || "—"}`;
+        updateCalc();
+        drawChart(d.history || []);
+      } catch (e) {
+        document.getElementById("updated").textContent = "بانتظار أول تشغيل لـ gold.json";
+      }
+    }
+
+    document.getElementById("grams").addEventListener("input", updateCalc);
+    loadGold();
+  </script>
+</body>
+</html>
