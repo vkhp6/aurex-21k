@@ -237,7 +237,7 @@
 
     input[type="number"] {
       width: 100%;
-      font-size: 16px; /* Prevents auto-zoom on iPhone Safari */
+      font-size: 16px;
       font-weight: 700;
       padding: 13px 14px;
       border-radius: 12px;
@@ -414,6 +414,8 @@
   </div>
 
   <script>
+    const POLL_MS = 10000; // Fetch gold.json every 10s
+    let nextSyncIn = Math.floor(POLL_MS / 1000);
     let currentPrice21 = 0;
     let latestHistory = [];
 
@@ -476,7 +478,6 @@
       const w = rect.width - padL - padR;
       const h = rect.height - padT - padB;
 
-      // Subtle horizontal grid
       ctx.strokeStyle = "rgba(255,255,255,0.06)";
       ctx.lineWidth = 1;
       for (let i = 0; i <= 3; i++) {
@@ -495,7 +496,6 @@
         return { x, y, time: p.time || "" };
       });
 
-      // Area fill
       const grad = ctx.createLinearGradient(0, padT, 0, padT + h);
       grad.addColorStop(0, "rgba(212, 175, 55, 0.28)");
       grad.addColorStop(1, "rgba(212, 175, 55, 0.0)");
@@ -508,14 +508,12 @@
       ctx.fillStyle = grad;
       ctx.fill();
 
-      // Line
       ctx.strokeStyle = "#d4af37";
       ctx.lineWidth = 2.5;
       ctx.beginPath();
       coords.forEach((c, i) => (i === 0 ? ctx.moveTo(c.x, c.y) : ctx.lineTo(c.x, c.y)));
       ctx.stroke();
 
-      // Points & time labels
       ctx.fillStyle = "#9aa3b2";
       ctx.font = "11px system-ui, sans-serif";
       ctx.textAlign = "center";
@@ -556,7 +554,8 @@
       } catch (e) {
         document.getElementById("updated").textContent = "تعذر تحميل gold.json";
       } finally {
-        btn.textContent = "تحديث الآن";
+        nextSyncIn = Math.floor(POLL_MS / 1000);
+        btn.textContent = `تحديث الآن (${nextSyncIn}s)`;
       }
     }
 
@@ -578,6 +577,11 @@
     window.addEventListener("resize", () => drawChart(latestHistory));
 
     loadGold();
+    setInterval(() => {
+      nextSyncIn = Math.max(0, nextSyncIn - 1);
+      document.getElementById("refreshBtn").textContent = `تحديث الآن (${nextSyncIn}s)`;
+      if (nextSyncIn === 0) loadGold();
+    }, 1000);
   </script>
 </body>
 </html>
