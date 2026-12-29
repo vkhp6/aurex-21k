@@ -188,6 +188,7 @@
       gap: 14px;
       font-size: 12px;
       color: var(--muted);
+      flex-wrap: wrap;
     }
 
     .chart-box {
@@ -391,8 +392,9 @@
     <section class="workspace">
       <article class="card">
         <div class="chart-head">
-          <div class="card-label" style="margin:0;">مسار آخر القراءات</div>
+          <div class="card-label" style="margin:0;">مخطط سعر اليوم (من 00:00 GST)</div>
           <div class="chart-stats ltr">
+            <span id="openVal">Open: —</span>
             <span id="minVal">Min: —</span>
             <span id="maxVal">Max: —</span>
           </div>
@@ -450,17 +452,27 @@
     const OUNCE_TO_GRAM = 31.1034768;
     const USD_TO_OMR = 0.3845;
     const OMAN_TZ = "Asia/Muscat";
+    const STORAGE_KEY = "aurex_21k_intraday_v1";
 
     let nextSyncIn = Math.floor(POLL_MS / 1000);
     let currentPrice21 = 0;
-    let latestHistory = [];
+    let todaySeries = []; // [{ date, time, price }]
     let yesterdayPrice21 = null;
 
     function usdOzTo21kOmrGram(usdPerOz) {
       return Number((((usdPerOz / OUNCE_TO_GRAM) * (21 / 24)) * USD_TO_OMR).toFixed(3));
     }
 
-    function formatOmanClock(date = new Date()) {
+    function getOmanDate(date = new Date()) {
+      return new Intl.DateTimeFormat("en-CA", {
+        timeZone: OMAN_TZ,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+      }).format(date);
+    }
+
+    function getOmanClock(date = new Date()) {
       return new Intl.DateTimeFormat("en-GB", {
         timeZone: OMAN_TZ,
         hour: "2-digit",
@@ -470,14 +482,54 @@
       }).format(date);
     }
 
-    function formatOmanFull(date = new Date()) {
-      const ymd = new Intl.DateTimeFormat("en-CA", {
-        timeZone: OMAN_TZ,
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit"
-      }).format(date);
-      return `${ymd} ${formatOmanClock(date)} GST`;
+    function getOmanFull(date = new Date()) {
+      return `${getOmanDate(date)} ${getOmanClock(date)} GST`;
+    }
+
+    function loadStoredSeries(todayStr) {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        return parsed.filter(
+          p => p && p.date === todayStr && typeof p.price === "number" && typeof p.time === "string"
+        );
+      } catch (_) {
+        return [];
+      }
+    }
+
+    function saveStoredSeries(series) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(series.slice(-360)));
+      } catch (_) {}
+    }
+
+    function mergeTodaySeries(incoming, todayStr) {
+      const existing = loadStoredSeries(todayStr);
+      const map = new Map();
+
+      for (const p of existing) {
+        if (p.date === todayStr && typeof p.price === "number") {
+          map.set(p.time, { date: todayStr, time: p.time, price: p.price });
+        }
+      }
+
+      if (Array.isArray(incoming)) {
+        for (const p of incoming) {
+          if (!p || typeof p.price !== "number") continue;
+          const pDate = p.date || todayStr;
+          if (pDate !== todayStr) continue;
+          const t = String(p.time || "").slice(0, 5);
+          if (!t) continue;
+          map.set(t, { date: todayStr, time: t, price: p.price });
+        }
+      }
+
+      const merged = Array.from(map.values()).sort((a, b) => a.time.localeCompare(b.time));
+      saveStoredSeries(merged);
+      return merged;
     }
 
     function formatChange(data) {
@@ -506,7 +558,7 @@
       document.getElementById("k18").textContent = base24 ? (base24 * (18 / 24)).toFixed(3) : "—";
     }
 
-    function drawChart(history) {
+    function drawChart(series) {
       const canvas = document.getElementById("chart");
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const rect = canvas.getBoundingClientRect();
@@ -519,19 +571,28 @@
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, rect.width, rect.height);
 
-      const points = Array.isArray(history) ? history.filter(p => typeof p.price === "number") : [];
-      if (!points.length) return;
+      const points = Array.isArray(series) ? series.filter(p => typeof p.price === "number") : [];
+      if (!points.length) {
+        document.getElementById("openVal").textContent = "Open: —";
+        document.getElementById("minVal").textContent = "Min: —";
+        document.getElementById("maxVal").textContent = "Max: —";
+        return;
+      }
 
       const vals = points.map(p => p.price);
+      const open = vals[0];
       const min = Math.min(...vals);
       const max = Math.max(...vals);
+
+      document.getElementById("openVal").textContent = `Open: ${open.toFixed(3)}`;
       document.getElementById("minVal").textContent = `Min: ${min.toFixed(3)}`;
       document.getElementById("maxVal").textContent = `Max: ${max.toFixed(3)}`;
 
-      const padL = 14, padR = 14, padT = 20, padB = 30;
+      const padL = 14, padR = 14, padT = 22, padB = 32;
       const w = rect.width - padL - padR;
       const h = rect.height - padT - padB;
 
+      // Grid lines
       ctx.strokeStyle = "rgba(255,255,255,0.06)";
       ctx.lineWidth = 1;
       for (let i = 0; i <= 3; i++) {
@@ -542,12 +603,28 @@
         ctx.stroke();
       }
 
+      const toY = (v) => max === min ? padT + h / 2 : padT + (1 - (v - min) / (max - min)) * h;
+
+      // Optional yesterday close dashed reference line if within range
+      if (typeof yesterdayPrice21 === "number" && yesterdayPrice21 >= min && yesterdayPrice21 <= max) {
+        const ry = toY(yesterdayPrice21);
+        ctx.save();
+        ctx.setLineDash([5, 5]);
+        ctx.strokeStyle = "rgba(154, 163, 178, 0.45)";
+        ctx.beginPath();
+        ctx.moveTo(padL, ry);
+        ctx.lineTo(padL + w, ry);
+        ctx.stroke();
+        ctx.restore();
+      }
+
       const coords = points.map((p, i) => ({
         x: points.length === 1 ? padL + w / 2 : padL + (i / (points.length - 1)) * w,
-        y: max === min ? padT + h / 2 : padT + (1 - (p.price - min) / (max - min)) * h,
+        y: toY(p.price),
         time: p.time || ""
       }));
 
+      // Area fill
       const grad = ctx.createLinearGradient(0, padT, 0, padT + h);
       grad.addColorStop(0, "rgba(212, 175, 55, 0.28)");
       grad.addColorStop(1, "rgba(212, 175, 55, 0.0)");
@@ -560,46 +637,51 @@
       ctx.fillStyle = grad;
       ctx.fill();
 
+      // Main line
       ctx.strokeStyle = "#d4af37";
       ctx.lineWidth = 2.5;
       ctx.beginPath();
       coords.forEach((c, i) => (i === 0 ? ctx.moveTo(c.x, c.y) : ctx.lineTo(c.x, c.y)));
       ctx.stroke();
 
-      ctx.fillStyle = "#9aa3b2";
+      // Labels (start of day -> mid -> latest)
       ctx.font = "11px system-ui, sans-serif";
       ctx.textAlign = "center";
 
       coords.forEach((c, i) => {
-        ctx.beginPath();
-        ctx.arc(c.x, c.y, i === coords.length - 1 ? 4.5 : 2.5, 0, Math.PI * 2);
-        ctx.fillStyle = i === coords.length - 1 ? "#f5d061" : "#d4af37";
-        ctx.fill();
-
-        if (i === 0 || i === coords.length - 1 || (coords.length > 5 && i === Math.floor(coords.length / 2))) {
+        if (i === coords.length - 1) {
+          ctx.beginPath();
+          ctx.arc(c.x, c.y, 4.5, 0, Math.PI * 2);
+          ctx.fillStyle = "#f5d061";
+          ctx.fill();
+        }
+        if (i === 0 || i === coords.length - 1 || (coords.length > 6 && i === Math.floor(coords.length / 2))) {
           ctx.fillStyle = "#9aa3b2";
-          ctx.fillText(c.time, c.x, rect.height - 9);
+          ctx.fillText(c.time, c.x, rect.height - 10);
         }
       });
     }
 
-    async function ensureFallbackMeta() {
-      if (yesterdayPrice21 !== null && latestHistory.length > 0) return;
+    async function loadGoldJsonMeta(todayStr) {
       try {
         const res = await fetch("./gold.json?t=" + Date.now(), { cache: "no-store" });
-        if (!res.ok) return;
+        if (!res.ok) return null;
         const d = await res.json();
         if (d.yesterday_21k_omr !== undefined && d.yesterday_21k_omr !== null) {
           yesterdayPrice21 = Number(d.yesterday_21k_omr);
         }
-        if (!latestHistory.length && Array.isArray(d.history)) {
-          latestHistory = d.history.slice(-48);
-        }
-      } catch (_) {}
+        const updatedDate = typeof d.updated_oman === "string" ? d.updated_oman.slice(0, 10) : todayStr;
+        const hist = Array.isArray(d.history)
+          ? d.history.map(p => ({ date: p.date || updatedDate, time: p.time, price: p.price }))
+          : [];
+        todaySeries = mergeTodaySeries(hist, todayStr);
+        return d;
+      } catch (_) {
+        return null;
+      }
     }
 
-    async function fetchDirectBiquote() {
-      await ensureFallbackMeta();
+    async function fetchDirectBiquote(todayStr) {
       const res = await fetch("https://biquote.io/api/XAUUSD?t=" + Date.now(), { cache: "no-store" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
@@ -608,11 +690,12 @@
 
       const price21 = usdOzTo21kOmrGram(usd);
       const now = new Date();
-      const timeStr = formatOmanClock(now).slice(0, 5);
-      const lastPoint = latestHistory[latestHistory.length - 1];
-      const nextHistory = (!lastPoint || lastPoint.price !== price21 || lastPoint.time !== timeStr)
-        ? [...latestHistory, { time: timeStr, price: price21 }].slice(-48)
-        : latestHistory;
+      const timeStr = getOmanClock(now).slice(0, 5);
+
+      todaySeries = mergeTodaySeries(
+        [...todaySeries, { date: todayStr, time: timeStr, price: price21 }],
+        todayStr
+      );
 
       let diff = null;
       let pct = null;
@@ -632,28 +715,32 @@
         pct_change: pct,
         change_text: changeText,
         source: "biquote.io (Direct 10s)",
-        updated_oman: formatOmanFull(now),
-        history: nextHistory
+        updated_oman: getOmanFull(now)
       };
     }
 
     async function loadGold() {
       const btn = document.getElementById("refreshBtn");
       btn.textContent = "جاري التحديث...";
+      const todayStr = getOmanDate();
+
+      if (!todaySeries.length) {
+        todaySeries = loadStoredSeries(todayStr);
+      }
+
       try {
+        await loadGoldJsonMeta(todayStr);
+
         let d;
         try {
-          d = await fetchDirectBiquote();
+          d = await fetchDirectBiquote(todayStr);
         } catch (_) {
-          const res = await fetch("./gold.json?t=" + Date.now(), { cache: "no-store" });
-          d = await res.json();
-          if (d.yesterday_21k_omr !== undefined && d.yesterday_21k_omr !== null) {
-            yesterdayPrice21 = Number(d.yesterday_21k_omr);
-          }
+          const fallback = await loadGoldJsonMeta(todayStr);
+          if (!fallback) throw new Error("No data");
+          d = fallback;
         }
 
         currentPrice21 = Number(d.price_21k_omr) || 0;
-        latestHistory = Array.isArray(d.history) ? d.history : [];
 
         document.getElementById("price").textContent = `${currentPrice21.toFixed(3)} OMR`;
         document.getElementById("usd").textContent = `$${Number(d.usd_per_oz).toFixed(2)}`;
@@ -664,7 +751,7 @@
 
         formatChange(d);
         updateCalc();
-        drawChart(latestHistory);
+        drawChart(todaySeries);
       } catch (e) {
         document.getElementById("updated").textContent = "تعذر التحديث المباشر";
       } finally {
@@ -688,7 +775,7 @@
     });
 
     document.getElementById("refreshBtn").addEventListener("click", loadGold);
-    window.addEventListener("resize", () => drawChart(latestHistory));
+    window.addEventListener("resize", () => drawChart(todaySeries));
 
     loadGold();
     setInterval(() => {
