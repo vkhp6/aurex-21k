@@ -65,7 +65,15 @@ def load_previous_data() -> dict:
 
 def main() -> None:
     prev = load_previous_data()
-    history = prev.get("history", [])
+    now_oman = datetime.now(OMAN_TZ)
+    today_str = now_oman.strftime("%Y-%m-%d")
+    time_str = now_oman.strftime("%H:%M")
+
+    raw_history = prev.get("history", [])
+    today_history = [
+        p for p in raw_history
+        if isinstance(p, dict) and p.get("date") == today_str and isinstance(p.get("price"), (int, float))
+    ]
 
     errors = []
     usd_per_oz = None
@@ -93,9 +101,9 @@ def main() -> None:
         pct = None
         change_text = "N/A"
 
-    now_oman = datetime.now(OMAN_TZ)
-    point = {"time": now_oman.strftime("%H:%M"), "price": price_21k}
-    history = (history + [point])[-48:]
+    by_time = {p.get("time"): p for p in today_history if p.get("time")}
+    by_time[time_str] = {"date": today_str, "time": time_str, "price": price_21k}
+    history = [by_time[k] for k in sorted(by_time.keys())][-300:]
 
     payload = {
         "price_21k_omr": price_21k,
