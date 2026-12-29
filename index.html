@@ -280,13 +280,14 @@
     const OUNCE_TO_GRAM = 31.1034768;
     const USD_TO_OMR = 0.3845;
     const OMAN_TZ = "Asia/Muscat";
-    const STORAGE_KEY = "aurex_21k_day_v2";
+    const STORAGE_KEY = "aurex_21k_day_v3";
 
     let nextSyncIn = Math.floor(POLL_MS / 1000);
     let currentPrice21 = 0;
     let todaySeries = [];
     let yesterdayPrice21 = null;
     let plottedCoords = [];
+    let yahooTried = false;
 
     function usdOzTo21kOmrGram(usdPerOz) {
       return Number((((usdPerOz / OUNCE_TO_GRAM) * (21 / 24)) * USD_TO_OMR).toFixed(3));
@@ -394,9 +395,8 @@
       const padL = 16, padR = 16, padT = 20, padB = 34;
       const w = rect.width - padL - padR;
       const h = rect.height - padT - padB;
-      const totalMins = 1440; // 00:00 -> 24:00
+      const totalMins = 1440;
 
-      // Horizontal grid + Y labels
       ctx.font = "11px system-ui, sans-serif";
       const vals = points.map(p => p.price);
       const hasData = vals.length > 0;
@@ -420,7 +420,6 @@
         ctx.stroke();
       }
 
-      // Day axis ticks: 00:00, 06:00, 12:00, 18:00, 24:00
       const ticks = [0, 360, 720, 1080, 1440];
       ctx.textAlign = "center";
       for (const t of ticks) {
@@ -444,7 +443,6 @@
       const toX = (mins) => padL + (mins / totalMins) * w;
       const toY = (v) => padT + (1 - (v - min) / (max - min)) * h;
 
-      // Yesterday close reference line if in range
       if (typeof yesterdayPrice21 === "number" && yesterdayPrice21 >= min && yesterdayPrice21 <= max) {
         const ry = toY(yesterdayPrice21);
         ctx.save();
@@ -464,7 +462,6 @@
         price: p.price
       }));
 
-      // Area under intraday curve
       const grad = ctx.createLinearGradient(0, padT, 0, padT + h);
       grad.addColorStop(0, "rgba(212, 175, 55, 0.28)");
       grad.addColorStop(1, "rgba(212, 175, 55, 0.0)");
@@ -477,14 +474,12 @@
       ctx.fillStyle = grad;
       ctx.fill();
 
-      // Curve line
       ctx.strokeStyle = "#d4af37";
       ctx.lineWidth = 2.5;
       ctx.beginPath();
       plottedCoords.forEach((c, i) => (i === 0 ? ctx.moveTo(c.x, c.y) : ctx.lineTo(c.x, c.y)));
       ctx.stroke();
 
-      // Latest point marker
       const last = plottedCoords[plottedCoords.length - 1];
       ctx.beginPath();
       ctx.arc(last.x, last.y, 4.5, 0, Math.PI * 2);
@@ -518,6 +513,47 @@
         if (e.touches[0]) handleMove(e.touches[0].clientX);
       }, { passive: true });
       box.addEventListener("mouseleave", () => { tip.style.display = "none"; });
+    }
+
+    async function loadIntradayFromYahoo(todayStr) {
+      if (yahooTried) return false;
+      yahooTried = true;
+
+      const endpoints = [
+        "https://query1.finance.yahoo.com/v8/finance/chart/GC=F?range=1d&interval=5m",
+        "https://query1.finance.yahoo.com/v8/finance/chart/XAUUSD=X?range=1d&interval=5m"
+      ];
+
+      for (const url of endpoints) {
+        try {
+          const res = await fetch(url, { cache: "no-store" });
+          if (!res.ok) continue;
+          const json = await res.json();
+          const result = json?.chart?.result?.[0];
+          const timestamps = result?.timestamp || [];
+          const closes = result?.indicators?.quote?.[0]?.close || [];
+          const points = [];
+
+          for (let i = 0; i < timestamps.length; i++) {
+            const usd = Number(closes[i]);
+            if (!Number.isFinite(usd) || usd < 500 || usd > 20000) continue;
+            const dt = new Date(timestamps[i] * 1000);
+            const pDate = getOmanDate(dt);
+            if (pDate !== todayStr) continue;
+            points.push({
+              date: pDate,
+              time: getOmanClock(dt).slice(0, 5),
+              price: usdOzTo21kOmrGram(usd)
+            });
+          }
+
+          if (points.length >= 2) {
+            todaySeries = mergeTodaySeries(points, todayStr);
+            return true;
+          }
+        } catch (_) {}
+      }
+      return false;
     }
 
     async function loadGoldJsonMeta(todayStr) {
@@ -583,6 +619,10 @@
 
       try {
         await loadGoldJsonMeta(todayStr);
+        if (todaySeries.length < 3) {
+          await loadIntradayFromYahoo(todayStr);
+        }
+
         let d;
         try {
           d = await fetchDirectBiquote(todayStr);
