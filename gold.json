@@ -1,17 +1,22 @@
 {
-  "price_21k_omr": 38.304,
-  "usd_per_oz": 3541.19,
-  "yesterday_21k_omr": 38.974,
-  "diff_omr": -0.67,
-  "pct_change": -1.72,
-  "change_text": "-0.670 OMR/g (-1.72%)",
+  "price_21k_omr": 38.504,
+  "usd_per_oz": 3559.69,
+  "yesterday_21k_omr": 38.553,
+  "diff_omr": -0.049,
+  "pct_change": -0.13,
+  "change_text": "-0.049 OMR/g (-0.13%)",
   "source": "biquote.io (XAUUSD)",
-  "updated_oman": "2026-12-30 05:17:36 GST",
+  "updated_oman": "2026-12-30 12:23:22 GST",
   "history": [
     {
       "date": "2026-12-30",
       "time": "05:17",
       "price": 38.304
+    },
+    {
+      "date": "2026-12-30",
+      "time": "12:23",
+      "price": 38.504
     }
   ]
 }
