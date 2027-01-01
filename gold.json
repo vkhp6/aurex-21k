@@ -6,21 +6,11 @@
   "pct_change": 0.36,
   "change_text": "+0.137 OMR/g (+0.36%)",
   "source": "biquote.io (XAUUSD)",
-  "updated_oman": "2027-01-01 16:51:36 GST",
+  "updated_oman": "2027-01-02 00:42:54 GST",
   "history": [
     {
-      "date": "2027-01-01",
-      "time": "03:38",
-      "price": 38.69
-    },
-    {
-      "date": "2027-01-01",
-      "time": "08:04",
-      "price": 38.69
-    },
-    {
-      "date": "2027-01-01",
-      "time": "16:51",
+      "date": "2027-01-02",
+      "time": "00:42",
       "price": 38.69
     }
   ]
